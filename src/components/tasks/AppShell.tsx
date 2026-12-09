@@ -79,7 +79,7 @@ function SampleDataDialog({ onConfirm, children }: { onConfirm: () => void; chil
 }
 
 export function AppShell({ email, children }: { email: string; children: ReactNode }) {
-  const { ready, loadFailed, reload, tasks, resetToSample } = useTasks();
+  const { ready, loadFailed, reload, saving, tasks, resetToSample } = useTasks();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const openCount = (ownerId: string) => tasks.filter((t) => t.owner_id === ownerId && t.status !== "done").length;
@@ -161,6 +161,9 @@ export function AppShell({ email, children }: { email: string; children: ReactNo
             <span className="block">Signed in as</span>
             <span className="block truncate font-medium text-sidebar-foreground" title={email}>{email}</span>
             <span className="mt-1 block">Your tasks are saved to your account and visible only to you.</span>
+            <span className="mt-1 block font-mono text-[10px] uppercase tracking-[0.16em]" role="status">
+              {saving ? "Saving…" : "All changes saved"}
+            </span>
             <SampleDataDialog onConfirm={restore}>
               <button
                 type="button"

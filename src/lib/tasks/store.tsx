@@ -24,6 +24,8 @@ interface TasksContextValue {
   /** True when the first load failed and nothing can be shown yet. */
   loadFailed: boolean;
   reload: () => void;
+  /** True while changes are still on their way to the database. */
+  saving: boolean;
   tasks: Task[];
   subtasks: Subtask[];
   getTask: (id: string) => Task | undefined;
@@ -54,6 +56,7 @@ export function TasksProvider({ userId, children }: { userId: string; children: 
   const stateRef = useRef<TasksState>(state);
   stateRef.current = state;
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const [pending, setPending] = useState(0);
 
   const listTasks = useServerFn(listTasksFn);
   const createTaskRemote = useServerFn(createTaskFn);
@@ -65,16 +68,28 @@ export function TasksProvider({ userId, children }: { userId: string; children: 
   const reorderSubtasksRemote = useServerFn(reorderSubtasksFn);
   const loadSampleRemote = useServerFn(loadSampleDataFn);
 
+  // Bumped by every local change and every load. A load that started before the latest bump is
+  // out of date (it may not include a change made since), so its result is dropped.
+  const epoch = useRef(0);
+
   const refresh = useCallback(async () => {
+    const mine = ++epoch.current;
     const data = await listTasks();
+    if (epoch.current !== mine) return false;
     dispatch({ type: "hydrate", state: data });
+    return true;
   }, [listTasks]);
 
   const load = useCallback(() => {
     setPhase("loading");
+    const mine = epoch.current + 1;
     refresh().then(
-      () => setPhase("ready"),
-      () => setPhase("failed"),
+      (applied) => {
+        if (applied) setPhase("ready");
+      },
+      () => {
+        if (epoch.current === mine) setPhase("failed");
+      },
     );
   }, [refresh]);
 
@@ -85,18 +100,30 @@ export function TasksProvider({ userId, children }: { userId: string; children: 
   /** Applies a change on screen now and saves it in order; on failure, tells the user and reloads. */
   const save = useCallback(
     (what: string, action: TasksAction | null, remote: () => Promise<unknown>) => {
+      epoch.current += 1;
       if (action) dispatch(action);
+      setPending((n) => n + 1);
       queue.current = queue.current.then(async () => {
         try {
           await remote();
         } catch (error) {
           toast.error(`Couldn't ${what}`, { description: messageOf(error) });
           await refresh().catch(() => undefined);
+        } finally {
+          setPending((n) => n - 1);
         }
       });
     },
     [refresh],
   );
+
+  // Closing or reloading the tab while saves are still queued would drop them: ask first.
+  useEffect(() => {
+    if (pending === 0) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending]);
 
   const byTask = useMemo(() => {
     const map = new Map<string, Subtask[]>();
@@ -136,6 +163,7 @@ export function TasksProvider({ userId, children }: { userId: string; children: 
       ready: phase === "ready",
       loadFailed: phase === "failed",
       reload: load,
+      saving: pending > 0,
       tasks: state.tasks,
       subtasks: state.subtasks,
       getTask,
@@ -190,17 +218,19 @@ export function TasksProvider({ userId, children }: { userId: string; children: 
         save("reorder the steps", action, () => reorderSubtasksRemote({ data: { task_id: target.task_id, ids } }));
       },
       resetToSample: () => {
+        setPending((n) => n + 1);
         const run = queue.current.then(async () => {
           await loadSampleRemote();
           await refresh();
         });
-        queue.current = run.catch(() => undefined);
+        queue.current = run.catch(() => undefined).finally(() => setPending((n) => n - 1));
         return run;
       },
     };
   }, [
     phase,
     load,
+    pending,
     state,
     getTask,
     subtasksFor,
