@@ -28,3 +28,12 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- Task data lives in `src/lib/tasks/` (types, pure `reducer.ts`, `store.tsx` context, `seed.ts`, `validation.ts`); components read and write only through `useTasks()`. Why: a backend can replace the store later without touching pages.
+- Record shapes match the project brief exactly (`tasks`, `subtasks` field names, snake_case). Why: the brief is the spec and the future table schema.
+- The store loads from browser storage in an effect, and `AppShell` renders pages only once it is ready. Why: dates and storage differ between server and browser render.
+- The step suggester (`ai-breakdown.ts`) is a labelled mock with no network call. Why: the user asked for frontend only; keep its `Breakdown` shape if a real model replaces it.
+- Reusable task UI lives in `src/components/tasks/`; pages in `src/routes/` compose it. Colours come from tokens in `src/styles.css` (ink, lime, urgent/high/medium/low).
+- Task rules are tested in `src/test/tasks.test.ts`; run `bunx vitest run`.

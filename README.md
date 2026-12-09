@@ -1,29 +1,45 @@
-# Welcome to your Lovable project
+# AI Task Management Assistant
 
-This project was built with [Lovable](https://lovable.dev).
+Organize tasks with due dates and break large assignments into small, reviewable next steps.
+Built for students managing assignments and small project teams.
 
-## Build with Lovable
+## Pages
 
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
+| Page | Path | What it does |
+| --- | --- | --- |
+| Task Board | `/` | Tasks by status; search, filter by priority or owner; drag a card or use its menu to move it |
+| New Task | `/tasks/new` | Validated form (a blank title is rejected), live preview, step planner |
+| Task Details | `/tasks/:id` | Edit, delete, change status/priority/due date/owner, manage steps |
+| Today Focus | `/today` | Today's deadlines, overdue work, the next small step per task, week-ahead chart |
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+## Setup
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+bun install
+bun run dev      # http://localhost:8080
+bunx vitest run  # the six task-rule tests in src/test/tasks.test.ts
 ```
 
-## Built with
+## Data and seed
 
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
+This version is frontend only: there is no backend, database or sign-in.
+
+- Records follow the brief: `tasks(id, owner_id, title, description, due_at, priority, status)` and
+  `subtasks(id, task_id, title, completed, sequence)` — see `src/lib/tasks/types.ts`.
+- Sample data is created by `makeSeed()` in `src/lib/tasks/seed.ts`, with deadlines placed relative to the current day.
+- Changes are saved in the browser's local storage under `ai-task-assistant:v1`. "Restore sample data" in the
+  sidebar re-seeds; clearing site data does the same.
+- Permissions: none are enforced yet. Everyone using the browser sees every task. `owner_id` is stored on each
+  task so that per-owner access rules can be added when a backend is connected.
+
+## AI-assisted feature
+
+The step suggester is a **labelled mock**. `src/lib/tasks/ai-breakdown.ts` picks a plan from built-in templates
+using keywords in the task; no API or model is called. Suggested steps are always reviewed (edit, untick, remove)
+before they are added.
+
+## Structure
+
+- `src/lib/tasks/` — types, validation, pure reducer, store (`useTasks()`), seed, mock AI
+- `src/components/tasks/` — reusable UI: cards, form, date picker, step list, AI panel, app shell
+- `src/routes/` — the four pages
