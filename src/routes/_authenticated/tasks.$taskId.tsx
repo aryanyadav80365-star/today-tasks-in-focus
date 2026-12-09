@@ -25,7 +25,7 @@ import { MEMBERS, PRIORITIES, STATUSES, isPriority, isStatus, memberById, status
 import { progressOf } from "@/lib/tasks/format";
 import { useTasks } from "@/lib/tasks/store";
 
-export const Route = createFileRoute("/tasks/$taskId")({
+export const Route = createFileRoute("/_authenticated/tasks/$taskId")({
   head: () => ({
     meta: [
       { title: "Task Details — AI Task Management Assistant" },
@@ -54,7 +54,7 @@ function TaskDetails() {
         <h1 className="mt-3 font-display text-4xl">This task isn't here anymore</h1>
         <p className="mt-2 text-sm text-muted-foreground">It may have been deleted, or the link is out of date.</p>
         <Link
-          to="/"
+          to="/board"
           className="focus-ring mt-6 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-medium text-primary-foreground"
         >
           <ArrowLeft className="size-4" aria-hidden /> Back to Task Board
@@ -74,12 +74,12 @@ function TaskDetails() {
   const remove = () => {
     deleteTask(task.id);
     toast("Task deleted", { description: task.title });
-    void navigate({ to: "/" });
+    void navigate({ to: "/board" });
   };
 
   return (
     <div className="space-y-7">
-      <Link to="/" className="focus-ring inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground">
+      <Link to="/board" className="focus-ring inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden /> Task Board
       </Link>
 

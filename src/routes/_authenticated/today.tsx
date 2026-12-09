@@ -11,7 +11,7 @@ import { useTasks } from "@/lib/tasks/store";
 import type { Task } from "@/lib/tasks/types";
 import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/today")({
+export const Route = createFileRoute("/_authenticated/today")({
   head: () => ({
     meta: [
       { title: "Today Focus — AI Task Management Assistant" },
@@ -347,7 +347,7 @@ function TodayFocus() {
           <section aria-labelledby="upcoming-heading" className="surface p-5 sm:p-6">
             <div className="flex items-baseline justify-between gap-3">
               <h2 id="upcoming-heading" className="font-display text-2xl leading-none">Coming up</h2>
-              <Link to="/" className="focus-ring rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+              <Link to="/board" className="focus-ring rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
                 Open board
               </Link>
             </div>

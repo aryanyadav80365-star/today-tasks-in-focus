@@ -1,6 +1,6 @@
-// MOCK AI. No model or API is called: suggestions come from the templates below, picked by
-// keywords in the task. To connect a real model later, keep the Breakdown shape and replace
-// suggestBreakdown() with a call to a server function.
+// Mock fallback for the AI breakdown. The real model call lives in ai-breakdown.server.ts and is
+// reached through the suggestSteps server function; these templates are used, clearly labelled,
+// when no AI key is configured or the AI service fails.
 
 export interface SuggestedStep {
   title: string;
@@ -12,7 +12,11 @@ export interface Breakdown {
   angle: string;
   summary: string;
   steps: SuggestedStep[];
+  /** "ai" when a model wrote the plan, "mock" when the built-in templates did. */
+  source: "ai" | "mock";
 }
+
+export const ANGLE_NAMES = ["Balanced", "Fine-grained", "Quick outline"] as const;
 
 interface Template {
   kind: string;
@@ -134,7 +138,7 @@ export function suggestBreakdown(
     .pick(template.steps.length)
     .map((i) => template.steps[i])
     .filter((s): s is SuggestedStep => s !== undefined && !taken.has(s.title.toLowerCase()));
-  return { kind: template.kind, angle: angle.name, summary: template.summary, steps };
+  return { kind: template.kind, angle: angle.name, summary: template.summary, steps, source: "mock" };
 }
 
 export function formatMinutes(minutes: number) {

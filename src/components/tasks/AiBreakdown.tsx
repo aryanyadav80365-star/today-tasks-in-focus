@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { Check, Clock, RefreshCw, Sparkles, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { formatMinutes, suggestBreakdown, type Breakdown } from "@/lib/tasks/ai-breakdown";
+import { formatMinutes, type Breakdown } from "@/lib/tasks/ai-breakdown";
+import { suggestSteps } from "@/lib/tasks/tasks.functions";
 import { SUBTASK_MAX } from "@/lib/tasks/validation";
 import { cn } from "@/lib/utils";
 
@@ -34,12 +37,20 @@ export function AiBreakdown({
   const [plan, setPlan] = useState<Breakdown | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const timers = useRef<number[]>([]);
+  const runId = useRef(0);
+  const suggest = useServerFn(suggestSteps);
 
   const clearTimers = () => {
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
   };
-  useEffect(() => clearTimers, []);
+  useEffect(
+    () => () => {
+      clearTimers();
+      runId.current += 1;
+    },
+    [],
+  );
 
   const hasTitle = title.trim().length > 0;
 
@@ -50,17 +61,28 @@ export function AiBreakdown({
     setStage(0);
     timers.current.push(window.setTimeout(() => setStage(1), 480));
     timers.current.push(window.setTimeout(() => setStage(2), 960));
-    timers.current.push(
-      window.setTimeout(() => {
-        const result = suggestBreakdown(title, description, nextVariant, existingTitles);
+    // The request runs on the server (the AI key never reaches the browser). A newer run or a
+    // dismiss makes this answer stale, so it is dropped.
+    const id = ++runId.current;
+    suggest({ data: { title, description, variant: nextVariant, existingTitles } }).then(
+      (result) => {
+        if (runId.current !== id) return;
+        clearTimers();
         setPlan(result);
         setDrafts(result.steps.map((s, i) => ({ id: i, title: s.title, minutes: s.minutes, selected: true })));
         setPhase("ready");
-      }, 1500),
+      },
+      () => {
+        if (runId.current !== id) return;
+        clearTimers();
+        setPhase("idle");
+        toast.error("Couldn't get suggestions", { description: "Please try again in a moment." });
+      },
     );
   };
 
   const dismiss = () => {
+    runId.current += 1;
     clearTimers();
     setPhase("idle");
     setPlan(null);
@@ -84,9 +106,13 @@ export function AiBreakdown({
           <h3 className="font-display text-2xl leading-none">Break it into small steps</h3>
           <span
             className="ml-auto rounded-full border border-primary/20 bg-card px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground"
-            title="Suggestions are sample responses generated in your browser. No AI service is called."
+            title={
+              plan?.source === "mock"
+                ? "The AI service wasn't available, so these are built-in sample suggestions."
+                : "Suggestions come from an AI model on the server. You review every step before it is added."
+            }
           >
-            Mock AI · no API
+            {plan?.source === "mock" ? "Mock mode · sample suggestions" : plan ? "AI generated" : "AI assisted"}
           </span>
         </div>
 

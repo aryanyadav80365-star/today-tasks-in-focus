@@ -1,13 +1,27 @@
 import type { Member, Priority, Status } from "./types";
 
-export const CURRENT_USER_ID = "u-maya";
+// The signed-in person is the only member: every task belongs to its owner (row-level security).
+// Set by the signed-in layout before any page renders.
+export let CURRENT_USER_ID = "";
 
-export const MEMBERS: Member[] = [
-  { id: "u-maya", name: "Maya Iyer", initials: "MI", role: "You · Team lead", tone: "bg-lime text-lime-foreground" },
-  { id: "u-rohan", name: "Rohan Mehta", initials: "RM", role: "Backend", tone: "bg-medium/15 text-medium" },
-  { id: "u-sara", name: "Sara Khan", initials: "SK", role: "Design", tone: "bg-urgent/12 text-urgent" },
-  { id: "u-dev", name: "Dev Patel", initials: "DP", role: "Testing", tone: "bg-high/15 text-high" },
-];
+export const MEMBERS: Member[] = [];
+
+export function initialsOf(name: string) {
+  const parts = name.trim().split(/[\s._-]+/).filter(Boolean);
+  const letters = parts.length > 1 ? `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}` : (parts[0] ?? "?").slice(0, 2);
+  return letters.toUpperCase();
+}
+
+export function setSignedInMember(user: { id: string; name: string }) {
+  CURRENT_USER_ID = user.id;
+  MEMBERS.splice(0, MEMBERS.length, {
+    id: user.id,
+    name: user.name,
+    initials: initialsOf(user.name),
+    role: "You",
+    tone: "bg-lime text-lime-foreground",
+  });
+}
 
 export function memberById(id: string): Member | undefined {
   return MEMBERS.find((m) => m.id === id);

@@ -11,7 +11,7 @@ import { useTasks } from "@/lib/tasks/store";
 import type { TaskInput } from "@/lib/tasks/types";
 import { SUBTASK_MAX, subtaskTitleSchema } from "@/lib/tasks/validation";
 
-export const Route = createFileRoute("/tasks/new")({
+export const Route = createFileRoute("/_authenticated/tasks/new")({
   validateSearch: z.object({ status: z.string().optional() }),
   head: () => ({
     meta: [
@@ -65,7 +65,7 @@ function NewTask() {
 
   return (
     <div className="space-y-7">
-      <Link to="/" className="focus-ring inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground">
+      <Link to="/board" className="focus-ring inline-flex items-center gap-1.5 rounded-md text-sm text-muted-foreground transition-colors hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden /> Task Board
       </Link>
       <PageHeader
@@ -80,7 +80,7 @@ function NewTask() {
             initial={initial}
             submitLabel={steps.length > 0 ? `Create task with ${steps.length} ${steps.length === 1 ? "step" : "steps"}` : "Create task"}
             onSubmit={submit}
-            onCancel={() => void navigate({ to: "/" })}
+            onCancel={() => void navigate({ to: "/board" })}
             onValuesChange={onValuesChange}
           />
         </div>

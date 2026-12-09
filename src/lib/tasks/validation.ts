@@ -41,3 +41,66 @@ export function validateTaskInput(input: unknown) {
   }
   return { ok: false as const, errors };
 }
+
+// ---- Server-side input schemas (also safe to import in the browser) ----
+
+const idSchema = z.uuid();
+
+/** What the server accepts for a task. owner_id is never taken from the client: the server uses the signed-in user. */
+export const taskWriteSchema = z.object({
+  title: taskInputSchema.shape.title,
+  description: taskInputSchema.shape.description,
+  due_at: z.iso.datetime({ offset: true }).nullable(),
+  priority: z.enum(PRIORITY_IDS),
+  status: z.enum(STATUS_IDS),
+});
+
+export const createTaskSchema = z.object({
+  id: idSchema,
+  task: taskWriteSchema,
+  subtasks: z
+    .array(z.object({ id: idSchema, title: subtaskTitleSchema, completed: z.boolean() }))
+    .max(50, { message: "A task can start with at most 50 steps." }),
+});
+
+export const updateTaskSchema = z.object({ id: idSchema, patch: taskWriteSchema.partial() });
+
+export const idOnlySchema = z.object({ id: idSchema });
+
+export const addSubtasksSchema = z.object({
+  task_id: idSchema,
+  items: z.array(z.object({ id: idSchema, title: subtaskTitleSchema })).min(1).max(50),
+});
+
+export const updateSubtaskSchema = z.object({
+  id: idSchema,
+  title: subtaskTitleSchema.optional(),
+  completed: z.boolean().optional(),
+});
+
+export const reorderSubtasksSchema = z.object({ task_id: idSchema, ids: z.array(idSchema).min(1).max(200) });
+
+export const suggestStepsSchema = z.object({
+  title: taskInputSchema.shape.title,
+  description: z.string().max(DESCRIPTION_MAX),
+  variant: z.number().int().min(0).max(1000),
+  existingTitles: z.array(z.string().max(SUBTASK_MAX)).max(200),
+});
+
+export const taskRowSchema = z.object({
+  id: z.string(),
+  owner_id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  due_at: z.string().nullable(),
+  priority: z.enum(PRIORITY_IDS),
+  status: z.enum(STATUS_IDS),
+});
+
+export const subtaskRowSchema = z.object({
+  id: z.string(),
+  task_id: z.string(),
+  title: z.string(),
+  completed: z.boolean(),
+  sequence: z.number(),
+});

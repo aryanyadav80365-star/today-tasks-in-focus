@@ -1,51 +1,29 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
-import { z } from "zod";
-import { tasksReducer, type TasksState } from "./reducer";
-import { makeSeed } from "./seed";
-import { PRIORITY_IDS, STATUS_IDS, type Subtask, type Task, type TaskInput } from "./types";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { tasksReducer, type TasksAction, type TasksState } from "./reducer";
+import {
+  addSubtasks as addSubtasksFn,
+  createTask as createTaskFn,
+  deleteSubtask as deleteSubtaskFn,
+  deleteTask as deleteTaskFn,
+  listTasks as listTasksFn,
+  loadSampleData as loadSampleDataFn,
+  reorderSubtasks as reorderSubtasksFn,
+  updateSubtask as updateSubtaskFn,
+  updateTask as updateTaskFn,
+} from "./tasks.functions";
+import type { Subtask, Task, TaskInput } from "./types";
 
-// Frontend-only persistence: everything lives in this browser. Swapping in a real backend means
-// replacing the load/save effects and the action bodies below; components only use useTasks().
-const STORAGE_KEY = "ai-task-assistant:v1";
-
-const storedSchema = z.object({
-  tasks: z.array(
-    z.object({
-      id: z.string(),
-      owner_id: z.string(),
-      title: z.string(),
-      description: z.string(),
-      due_at: z.string().nullable(),
-      priority: z.enum(PRIORITY_IDS),
-      status: z.enum(STATUS_IDS),
-    }),
-  ),
-  subtasks: z.array(
-    z.object({
-      id: z.string(),
-      task_id: z.string(),
-      title: z.string(),
-      completed: z.boolean(),
-      sequence: z.number(),
-    }),
-  ),
-});
-
-function loadState(): TasksState {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = storedSchema.safeParse(JSON.parse(raw));
-      if (parsed.success) return parsed.data;
-    }
-  } catch {
-    // Unreadable storage falls back to the sample data.
-  }
-  return makeSeed(new Date());
-}
+// Backend-backed store. Each action updates the screen straight away (the pure reducer), then
+// saves through a server function. Saves run one after another so they reach the database in the
+// order they were made; when one fails the user is told and the real data is loaded again.
 
 interface TasksContextValue {
   ready: boolean;
+  /** True when the first load failed and nothing can be shown yet. */
+  loadFailed: boolean;
+  reload: () => void;
   tasks: Task[];
   subtasks: Subtask[];
   getTask: (id: string) => Task | undefined;
@@ -59,31 +37,66 @@ interface TasksContextValue {
   renameSubtask: (id: string, title: string) => void;
   deleteSubtask: (id: string) => void;
   moveSubtask: (id: string, direction: -1 | 1) => void;
-  resetToSample: () => void;
+  resetToSample: () => Promise<void>;
 }
 
 const TasksContext = createContext<TasksContextValue | null>(null);
 
 const newId = () => crypto.randomUUID();
 
-export function TasksProvider({ children }: { children: ReactNode }) {
+function messageOf(error: unknown) {
+  return error instanceof Error && error.message ? error.message : "Please try again.";
+}
+
+export function TasksProvider({ userId, children }: { userId: string; children: ReactNode }) {
   const [state, dispatch] = useReducer(tasksReducer, { tasks: [], subtasks: [] });
-  // Storage and "now" only exist in the browser, so the first render is empty on server and client alike.
-  const [ready, setReady] = useState(false);
+  const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
+  const stateRef = useRef<TasksState>(state);
+  stateRef.current = state;
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  const listTasks = useServerFn(listTasksFn);
+  const createTaskRemote = useServerFn(createTaskFn);
+  const updateTaskRemote = useServerFn(updateTaskFn);
+  const deleteTaskRemote = useServerFn(deleteTaskFn);
+  const addSubtasksRemote = useServerFn(addSubtasksFn);
+  const updateSubtaskRemote = useServerFn(updateSubtaskFn);
+  const deleteSubtaskRemote = useServerFn(deleteSubtaskFn);
+  const reorderSubtasksRemote = useServerFn(reorderSubtasksFn);
+  const loadSampleRemote = useServerFn(loadSampleDataFn);
+
+  const refresh = useCallback(async () => {
+    const data = await listTasks();
+    dispatch({ type: "hydrate", state: data });
+  }, [listTasks]);
+
+  const load = useCallback(() => {
+    setPhase("loading");
+    refresh().then(
+      () => setPhase("ready"),
+      () => setPhase("failed"),
+    );
+  }, [refresh]);
 
   useEffect(() => {
-    dispatch({ type: "hydrate", state: loadState() });
-    setReady(true);
-  }, []);
+    load();
+  }, [load, userId]);
 
-  useEffect(() => {
-    if (!ready) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Storage full or blocked: the session still works in memory.
-    }
-  }, [ready, state]);
+  /** Applies a change on screen now and saves it in order; on failure, tells the user and reloads. */
+  const save = useCallback(
+    (what: string, action: TasksAction | null, remote: () => Promise<unknown>) => {
+      if (action) dispatch(action);
+      queue.current = queue.current.then(async () => {
+        try {
+          await remote();
+        } catch (error) {
+          toast.error(`Couldn't ${what}`, { description: messageOf(error) });
+          await refresh().catch(() => undefined);
+        }
+      });
+    },
+    [refresh],
+  );
 
   const byTask = useMemo(() => {
     const map = new Map<string, Subtask[]>();
@@ -99,15 +112,37 @@ export function TasksProvider({ children }: { children: ReactNode }) {
   const getTask = useCallback((id: string) => state.tasks.find((t) => t.id === id), [state.tasks]);
   const subtasksFor = useCallback((taskId: string) => byTask.get(taskId) ?? [], [byTask]);
 
-  const value = useMemo<TasksContextValue>(
-    () => ({
-      ready,
+  const value = useMemo<TasksContextValue>(() => {
+    const sendTask = (what: string, task: Task, subtasks: Subtask[]) => {
+      const ordered = [...subtasks].sort((a, b) => a.sequence - b.sequence);
+      save(what, { type: "addTask", task, subtasks }, () =>
+        createTaskRemote({
+          data: {
+            id: task.id,
+            task: {
+              title: task.title,
+              description: task.description,
+              due_at: task.due_at,
+              priority: task.priority,
+              status: task.status,
+            },
+            subtasks: ordered.map((s) => ({ id: s.id, title: s.title, completed: s.completed })),
+          },
+        }),
+      );
+    };
+
+    return {
+      ready: phase === "ready",
+      loadFailed: phase === "failed",
+      reload: load,
       tasks: state.tasks,
       subtasks: state.subtasks,
       getTask,
       subtasksFor,
       createTask: (input, stepTitles = []) => {
-        const task: Task = { id: newId(), ...input };
+        // The task always belongs to the signed-in user; the server enforces the same.
+        const task: Task = { id: newId(), ...input, owner_id: userId };
         const subtasks: Subtask[] = stepTitles.map((title, i) => ({
           id: newId(),
           task_id: task.id,
@@ -115,22 +150,72 @@ export function TasksProvider({ children }: { children: ReactNode }) {
           completed: false,
           sequence: i + 1,
         }));
-        dispatch({ type: "addTask", task, subtasks });
+        sendTask("save the task", task, subtasks);
         return task;
       },
-      restoreTask: (task, subtasks) => dispatch({ type: "addTask", task, subtasks }),
-      updateTask: (id, patch) => dispatch({ type: "updateTask", id, patch }),
-      deleteTask: (id) => dispatch({ type: "deleteTask", id }),
-      addSubtasks: (taskId, titles) =>
-        dispatch({ type: "addSubtasks", task_id: taskId, items: titles.map((title) => ({ id: newId(), title })) }),
-      toggleSubtask: (id) => dispatch({ type: "toggleSubtask", id }),
-      renameSubtask: (id, title) => dispatch({ type: "renameSubtask", id, title }),
-      deleteSubtask: (id) => dispatch({ type: "deleteSubtask", id }),
-      moveSubtask: (id, direction) => dispatch({ type: "moveSubtask", id, direction }),
-      resetToSample: () => dispatch({ type: "hydrate", state: makeSeed(new Date()) }),
-    }),
-    [ready, state, getTask, subtasksFor],
-  );
+      restoreTask: (task, subtasks) => sendTask("restore the task", task, subtasks),
+      updateTask: (id, patch) => {
+        const { owner_id: _owner, ...fields } = patch;
+        save("save your changes", { type: "updateTask", id, patch: fields }, () =>
+          updateTaskRemote({ data: { id, patch: fields } }),
+        );
+      },
+      deleteTask: (id) => save("delete the task", { type: "deleteTask", id }, () => deleteTaskRemote({ data: { id } })),
+      addSubtasks: (taskId, titles) => {
+        const items = titles.map((title) => ({ id: newId(), title }));
+        save("add the steps", { type: "addSubtasks", task_id: taskId, items }, () =>
+          addSubtasksRemote({ data: { task_id: taskId, items } }),
+        );
+      },
+      toggleSubtask: (id) => {
+        const current = stateRef.current.subtasks.find((s) => s.id === id);
+        if (!current) return;
+        const completed = !current.completed;
+        save("update the step", { type: "toggleSubtask", id }, () => updateSubtaskRemote({ data: { id, completed } }));
+      },
+      renameSubtask: (id, title) =>
+        save("rename the step", { type: "renameSubtask", id, title }, () => updateSubtaskRemote({ data: { id, title } })),
+      deleteSubtask: (id) =>
+        save("delete the step", { type: "deleteSubtask", id }, () => deleteSubtaskRemote({ data: { id } })),
+      moveSubtask: (id, direction) => {
+        const action: TasksAction = { type: "moveSubtask", id, direction };
+        const before = stateRef.current;
+        const target = before.subtasks.find((s) => s.id === id);
+        const after = tasksReducer(before, action);
+        if (!target || after === before) return;
+        const ids = after.subtasks
+          .filter((s) => s.task_id === target.task_id)
+          .sort((a, b) => a.sequence - b.sequence)
+          .map((s) => s.id);
+        save("reorder the steps", action, () => reorderSubtasksRemote({ data: { task_id: target.task_id, ids } }));
+      },
+      resetToSample: () => {
+        const run = queue.current.then(async () => {
+          await loadSampleRemote();
+          await refresh();
+        });
+        queue.current = run.catch(() => undefined);
+        return run;
+      },
+    };
+  }, [
+    phase,
+    load,
+    state,
+    getTask,
+    subtasksFor,
+    save,
+    refresh,
+    userId,
+    createTaskRemote,
+    updateTaskRemote,
+    deleteTaskRemote,
+    addSubtasksRemote,
+    updateSubtaskRemote,
+    deleteSubtaskRemote,
+    reorderSubtasksRemote,
+    loadSampleRemote,
+  ]);
 
   return <TasksContext.Provider value={value}>{children}</TasksContext.Provider>;
 }

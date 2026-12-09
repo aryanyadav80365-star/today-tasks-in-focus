@@ -31,9 +31,13 @@ use the editor.
 
 ## Project rules
 
-- Task data lives in `src/lib/tasks/` (types, pure `reducer.ts`, `store.tsx` context, `seed.ts`, `validation.ts`); components read and write only through `useTasks()`. Why: a backend can replace the store later without touching pages.
-- Record shapes match the project brief exactly (`tasks`, `subtasks` field names, snake_case). Why: the brief is the spec and the future table schema.
-- The store loads from browser storage in an effect, and `AppShell` renders pages only once it is ready. Why: dates and storage differ between server and browser render.
-- The step suggester (`ai-breakdown.ts`) is a labelled mock with no network call. Why: the user asked for frontend only; keep its `Breakdown` shape if a real model replaces it.
-- Reusable task UI lives in `src/components/tasks/`; pages in `src/routes/` compose it. Colours come from tokens in `src/styles.css` (ink, lime, urgent/high/medium/low).
+- Task data lives in `src/lib/tasks/`; components read and write only through `useTasks()` (`store.tsx`). Why: pages stay unaware of how data is saved.
+- Every read and write goes through a server function in `tasks.functions.ts` with `requireSupabaseAuth` and a zod schema from `validation.ts`; never query tables from components. Why: inputs are validated on the server and RLS runs as the signed-in user.
+- The store applies each change with the pure `reducer.ts` first, then saves in a serial queue and reloads on failure. Why: instant UI, saves arrive in order, and failures self-correct.
+- `owner_id` is always the signed-in user, set on the server; `MEMBERS` holds only that user (`setSignedInMember`). Why: RLS limits each person to their own tasks.
+- Record shapes match the project brief exactly (`tasks`, `subtasks` field names, snake_case). Why: the brief is the spec.
+- Signed-in pages live under `src/routes/_authenticated/` (client-only gate in `route.tsx`); `/` only redirects to `/board`; `/auth` and `/reset-password` are public. Why: the session lives in the browser.
+- AI breakdown: `suggestSteps` calls `ai-breakdown.server.ts` and falls back to the templates in `ai-breakdown.ts` with `source: "mock"`; the UI must label mock results. Why: works without an AI key, and never misleads.
+- Schema changes go through the migration tool only; sample data is loaded per user by `loadSampleData`, on request. Why: rows need an owner, so they cannot be seeded in a migration.
+- Reusable task UI lives in `src/components/tasks/`; pages compose it. Colours come from tokens in `src/styles.css` (ink, lime, urgent/high/medium/low).
 - Task rules are tested in `src/test/tasks.test.ts`; run `bunx vitest run`.
